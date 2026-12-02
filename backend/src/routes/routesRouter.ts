@@ -179,7 +179,7 @@ routesRouter.post('/', async (req: Request, res: Response) => {
     res.status(400).json({ error: 'Destination city must be different from Origin city.' });
     return;
   }
-  const timeRegex = /^((0?[1-9]|1[0-2]):[0-5][0-9]\s*(AM|PM)|([0-1]?[0-9]|2[0-3]):[0-5][0-9])$/i;
+  const timeRegex = /^((0?[1-9]|1[0-2])[:.][0-5][0-9]\s*(AM|PM)|([0-1]?[0-9]|2[0-3])[:.][0-5][0-9])$/i;
   const durationRegex = /^(\d+(\.\d+)?\s*(h|hr|hrs|hours?))?\s*(\d+\s*(m|min|mins|minutes?))?$/i;
 
   if (!departureTime || typeof departureTime !== 'string' || !departureTime.trim()) {

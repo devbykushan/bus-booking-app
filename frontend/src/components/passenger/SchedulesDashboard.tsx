@@ -291,7 +291,7 @@ export const SchedulesDashboard: React.FC = () => {
   // Parse time into minutes from midnight for sorting and filtering
   const parseTimeToMinutes = (timeStr: string): number => {
     if (!timeStr) return 0;
-    const match = timeStr.trim().match(/(\d+):?(\d+)?\s*(am|pm)?/i);
+    const match = timeStr.trim().match(/(\d{1,2})[:.]?(\d{2})?\s*(am|pm)?/i);
     if (!match) return 0;
     let hours = parseInt(match[1], 10);
     const minutes = match[2] ? parseInt(match[2], 10) : 0;

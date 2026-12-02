@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { Clock, Plus, Save, RefreshCw, Trash2, CheckCircle2, Calendar, Bus } from 'lucide-react';
+import { Clock, Plus, Save, RefreshCw, Trash2, CheckCircle2, Calendar, Bus, CalendarDays } from 'lucide-react';
 import { BASE_URL } from '../../services/api';
+import { useBookingStore } from '../../store/bookingStore';
 
 const api = {
   get: async (path: string) => {
@@ -41,6 +42,8 @@ interface Timetable {
 }
 
 export const TimetableManager: React.FC = () => {
+  const { currentUser, loadRoutes, setAdminActiveTab } = useBookingStore();
+  const isSuperAdmin = currentUser?.role === 'super_admin';
   const [timetables, setTimetables] = useState<Timetable[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -86,6 +89,7 @@ export const TimetableManager: React.FC = () => {
     try {
       const res = await api.post('/timetables/generate');
       showMessage(res.data.message || 'Trips successfully synchronized!', 'success');
+      loadRoutes();
     } catch (error) {
       console.error('Failed to sync trips', error);
       showMessage('Failed to synchronize trips.', 'error');
@@ -149,7 +153,16 @@ export const TimetableManager: React.FC = () => {
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">Manage global bus schedules and 21-day rotations.</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {isSuperAdmin && (
+            <button
+              onClick={() => setAdminActiveTab('yearly-timetable')}
+              className="px-4 py-2 bg-gradient-to-r from-indigo-600 to-blue-600 text-white rounded-xl font-semibold hover:from-indigo-700 hover:to-blue-700 flex items-center gap-2 shadow-sm transition-all cursor-pointer"
+            >
+              <CalendarDays className="w-4 h-4" />
+              Yearly Planner
+            </button>
+          )}
           <button
             onClick={() => setShowAddForm(!showAddForm)}
             className="px-4 py-2 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 rounded-xl font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 flex items-center gap-2 shadow-sm transition-all"

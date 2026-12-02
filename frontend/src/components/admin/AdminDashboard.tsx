@@ -4,6 +4,7 @@ import { RouteDeploymentForm } from './RouteDeploymentForm';
 import { SeatLayoutCustomizerModal } from './SeatLayoutCustomizerModal';
 import { RouteDetailsTimetableEditorModal } from './RouteDetailsTimetableEditorModal';
 import { TimetableManager } from './TimetableManager';
+import { YearlyTimetablePlanner } from './YearlyTimetablePlanner';
 import { QRScannerModal } from '../operator/QRScannerModal';
 import { WhatsAppManagerSection } from './WhatsAppManagerModal';
 import { CounterBookingView } from './CounterBookingView';
@@ -26,7 +27,7 @@ import {
   Printer, Wrench, MapPin, ArrowLeft, ChevronDown, ChevronUp, Layers, Filter, Sparkles, TrendingUp
 } from 'lucide-react';
 
-export type AdminDashboardTab = 'fleet' | 'timetables' | 'analytics' | 'traffic' | 'users' | 'payment-slips' | 'whatsapp' | 'counter-booking' | 'staff' | 'promos' | 'live-gps';
+export type AdminDashboardTab = 'fleet' | 'timetables' | 'yearly-timetable' | 'analytics' | 'traffic' | 'users' | 'payment-slips' | 'whatsapp' | 'counter-booking' | 'staff' | 'promos' | 'live-gps';
 
 interface AdminDashboardProps {
   mode?: 'operations' | 'master';
@@ -50,7 +51,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
 
   const getDefaultTab = (): AdminDashboardTab => {
     if (isMasterMode) {
-      if (adminActiveTab && ['fleet', 'timetables', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
+      if (adminActiveTab && ['fleet', 'timetables', 'yearly-timetable', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
         return adminActiveTab as AdminDashboardTab;
       }
       return 'fleet';
@@ -73,7 +74,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
 
   useEffect(() => {
     if (isMasterMode) {
-      const masterTabs = ['fleet', 'timetables', 'whatsapp', 'staff', 'users'];
+      const masterTabs = ['fleet', 'timetables', 'yearly-timetable', 'whatsapp', 'staff', 'users'];
       if (adminActiveTab && masterTabs.includes(adminActiveTab)) {
         if (adminActiveTab !== activeTab) {
           setActiveTabState(adminActiveTab as AdminDashboardTab);
@@ -487,6 +488,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
               {activeTab === 'counter-booking' && 'Counter & Phone Booking'}
               {activeTab === 'fleet' && 'Fleet & Route Operations'}
               {activeTab === 'timetables' && 'Master Timetables'}
+              {activeTab === 'yearly-timetable' && 'Yearly Bus Timetable'}
               {activeTab === 'analytics' && 'Revenue & Analytics'}
               {activeTab === 'traffic' && 'Passenger Reach & Traffic'}
               {activeTab === 'users' && `Passenger Accounts (${totalPassengersCount})`}
@@ -584,6 +586,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
 
                   {isSuperAdmin && (
                     <>
+                      <button
+                        onClick={() => { setActiveTab('yearly-timetable'); setIsMobileNavOpen(false); }}
+                        className={`w-full px-4 py-3 rounded-xl transition-all flex items-center justify-between text-sm font-bold text-left cursor-pointer ${
+                          activeTab === 'yearly-timetable' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-indigo-500 dark:text-indigo-400" /> Yearly Timetable
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          activeTab === 'yearly-timetable' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          SUPER
+                        </span>
+                      </button>
+
                       <button
                         onClick={() => { setActiveTab('staff'); setIsMobileNavOpen(false); }}
                         className={`w-full px-4 py-3 rounded-xl transition-all flex items-center justify-between text-sm font-bold text-left cursor-pointer ${
@@ -876,6 +894,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
 
                   {isSuperAdmin && (
                     <>
+                      <button
+                        onClick={() => setActiveTab('yearly-timetable')}
+                        className={`w-full px-4 py-3 rounded-xl transition-all flex items-center justify-between text-sm font-bold text-left cursor-pointer ${
+                          activeTab === 'yearly-timetable' ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700/60'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4 text-indigo-500 dark:text-indigo-400" /> Yearly Timetable
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                          activeTab === 'yearly-timetable' ? 'bg-white/20 text-white' : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                        }`}>
+                          SUPER
+                        </span>
+                      </button>
+
                       <button
                         onClick={() => setActiveTab('staff')}
                         className={`w-full px-4 py-3 rounded-xl transition-all flex items-center justify-between text-sm font-bold text-left cursor-pointer ${
@@ -1659,6 +1693,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ mode }) => {
       {activeTab === 'timetables' && (
         <div className="space-y-8">
           <TimetableManager />
+        </div>
+      )}
+
+      {/* ─── TAB 1.6: YEARLY BUS TIMETABLE PLANNER (SUPER ADMIN ONLY) ─── */}
+      {activeTab === 'yearly-timetable' && isSuperAdmin && (
+        <div className="space-y-8">
+          <YearlyTimetablePlanner />
         </div>
       )}
 

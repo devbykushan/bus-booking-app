@@ -515,5 +515,118 @@ export const reviewsApi = {
     apiFetch<{ success: boolean }>(`/reviews/${id}`, { method: 'DELETE' }),
 };
 
+// ─── Master & Yearly Timetables API (Super Admin) ─────────────────────────────
+
+export interface TimetableRotationSlot {
+  out: string | null;
+  in: string | null;
+}
+
+export interface MasterTimetable {
+  id: string;
+  busNumber: string;
+  operatorId: string;
+  operatorName: string;
+  busType: string;
+  price: number;
+  anchorDate: string;
+  pattern: TimetableRotationSlot[];
+}
+
+export interface YearlyTimetableDay {
+  date: string;
+  month: number;
+  dayOfMonth: number;
+  dayOfWeek: number;
+  cycleDay: number;
+  out: string | null;
+  in: string | null;
+  masterOut: string | null;
+  masterIn: string | null;
+  isOverridden: boolean;
+  isOff: boolean;
+  price: number;
+  busType: string;
+  note: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  bookedOutSeats: number;
+  bookedInSeats: number;
+  hasBookings: boolean;
+  hasLiveOut: boolean;
+  hasLiveIn: boolean;
+}
+
+export interface YearlyTimetableResponse {
+  success: boolean;
+  timetable: MasterTimetable;
+  year: number;
+  stats: {
+    totalDays: number;
+    operatingDays: number;
+    fullTurnDays: number;
+    singleTurnDays: number;
+    offDays: number;
+    overriddenDays: number;
+    totalOutTrips: number;
+    totalInTrips: number;
+    bookedTripsCount: number;
+  };
+  days: YearlyTimetableDay[];
+}
+
+export const timetablesApi = {
+  getAll: (): Promise<MasterTimetable[]> => apiFetch('/timetables'),
+
+  getYearView: (token: string, timetableId: string, year: number): Promise<YearlyTimetableResponse> =>
+    apiFetch(`/timetables/${encodeURIComponent(timetableId)}/year/${year}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  saveDayOverride: (
+    token: string,
+    timetableId: string,
+    payload: {
+      date: string;
+      outTime: string | null;
+      inTime: string | null;
+      isOff: boolean;
+      price?: number | null;
+      busType?: string | null;
+      note?: string | null;
+    }
+  ): Promise<{ success: boolean; message: string; syncResult?: any }> =>
+    apiFetch(`/timetables/${encodeURIComponent(timetableId)}/override`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteDayOverride: (
+    token: string,
+    timetableId: string,
+    date: string
+  ): Promise<{ success: boolean; message: string; syncResult?: any }> =>
+    apiFetch(`/timetables/${encodeURIComponent(timetableId)}/override/${encodeURIComponent(date)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    }),
+
+  updateMaster: (
+    token: string,
+    timetableId: string,
+    payload: Partial<MasterTimetable>
+  ): Promise<MasterTimetable> =>
+    apiFetch(`/timetables/${encodeURIComponent(timetableId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(payload),
+    }),
+
+  generateRollingTrips: (): Promise<{ success: boolean; generatedCount?: number; message: string }> =>
+    apiFetch('/timetables/generate', { method: 'POST', body: JSON.stringify({}) }),
+};
+
+
 
 

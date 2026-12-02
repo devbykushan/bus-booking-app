@@ -239,7 +239,7 @@ export const Navbar: React.FC = () => {
 
     if (view === 'admin-panel') {
       setUserRole(currentUser?.role === 'super_admin' ? 'super_admin' : 'admin');
-      if (adminActiveTab === 'payment-slips' || ['fleet', 'timetables', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
+      if (adminActiveTab === 'payment-slips' || ['fleet', 'timetables', 'yearly-timetable', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
         setAdminActiveTab('counter-booking');
       }
       setCurrentView('admin-panel');
@@ -248,7 +248,7 @@ export const Navbar: React.FC = () => {
 
     if (view === 'master-management') {
       setUserRole(currentUser?.role === 'super_admin' ? 'super_admin' : 'admin');
-      if (!['fleet', 'timetables', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
+      if (!['fleet', 'timetables', 'yearly-timetable', 'whatsapp', 'staff', 'users'].includes(adminActiveTab)) {
         setAdminActiveTab('fleet');
       }
       setCurrentView('master-management');

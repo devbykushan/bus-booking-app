@@ -137,7 +137,7 @@ export async function initializeSchema(p: Pool): Promise<void> {
       "expiresAt" BIGINT NOT NULL
     );
 
-        CREATE TABLE IF NOT EXISTS timetables (
+    CREATE TABLE IF NOT EXISTS timetables (
       "id" TEXT PRIMARY KEY,
       "busNumber" TEXT NOT NULL,
       "operatorId" TEXT NOT NULL,
@@ -147,6 +147,23 @@ export async function initializeSchema(p: Pool): Promise<void> {
       "anchorDate" TEXT NOT NULL,
       "pattern" TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS timetable_overrides (
+      "id" TEXT PRIMARY KEY,
+      "timetableId" TEXT NOT NULL REFERENCES timetables("id") ON DELETE CASCADE,
+      "busNumber" TEXT NOT NULL,
+      "date" TEXT NOT NULL,
+      "outTime" TEXT,
+      "inTime" TEXT,
+      "isOff" BOOLEAN NOT NULL DEFAULT FALSE,
+      "price" DOUBLE PRECISION,
+      "busType" TEXT,
+      "note" TEXT,
+      "updatedBy" TEXT,
+      "updatedAt" TEXT NOT NULL,
+      UNIQUE("timetableId", "date")
+    );
+    CREATE INDEX IF NOT EXISTS idx_tt_overrides_tt_date ON timetable_overrides("timetableId", "date");
 
     CREATE TABLE IF NOT EXISTS routes (
       "id" TEXT PRIMARY KEY,
@@ -630,109 +647,218 @@ export async function seedData(p: Pool): Promise<void> {
 
   const countRes = await p.query('SELECT COUNT(*) as c FROM routes');
   const count = parseInt(countRes.rows[0].c, 10);
-  
+
   if (count > 0) {
     const checkRes = await p.query('SELECT id FROM routes WHERE id = $1', ['route-100']);
     if (checkRes.rows.length > 0) {
-       console.log('🔄 Cleaning up old dummy routes to seed timetable calendar...');
-       await p.query('DELETE FROM bookings');
-       await p.query('DELETE FROM seats');
-       await p.query('DELETE FROM boarding_points');
-       await p.query('DELETE FROM routes');
-    } else {
-       // Since the admin will manually click "generate trips", we don't return here if we want to run generate trips.
-       // However, we only run it here during DB init if there are no routes.
-       return; 
+      console.log('🔄 Cleaning up old dummy routes to seed timetable calendar...');
+      await p.query('DELETE FROM bookings');
+      await p.query('DELETE FROM seats');
+      await p.query('DELETE FROM boarding_points');
+      await p.query('DELETE FROM routes');
     }
   }
 
-  console.log('📅 Generating trips from timetables...');
+  console.log('📅 Ensuring upcoming rolling timetable trips exist...');
   await generateTripsFromTimetables(p);
 }
 
-export async function generateTripsFromTimetables(p: Pool): Promise<void> {
-  const timetablesRes = await p.query('SELECT * FROM timetables');
+export function getColomboTodayStr(): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+export function parseUtcDateMs(dateInput: string): number {
+  const datePart = String(dateInput || '').split('T')[0];
+  const [y, m, d] = datePart.split('-').map((n) => parseInt(n, 10));
+  if (!y || !m || !d) return Date.UTC(2026, 0, 1);
+  return Date.UTC(y, m - 1, d);
+}
+
+export function computeDayTurn(
+  pattern: Array<{ out: string | null; in: string | null }>,
+  anchorDate: string,
+  dateStr: string,
+  override?: any
+) {
+  const len = Array.isArray(pattern) ? pattern.length : 0;
+  const diffDays = Math.round((parseUtcDateMs(dateStr) - parseUtcDateMs(anchorDate)) / 86400000);
+  const turnIndex = len > 0 ? ((diffDays % len) + len) % len : 0;
+  const masterTurn = len > 0 ? pattern[turnIndex] || { out: null, in: null } : { out: null, in: null };
+
+  const masterOut = masterTurn.out || null;
+  const masterIn = masterTurn.in || null;
+
+  if (override) {
+    const isOff = Boolean(override.isOff);
+    const out = isOff ? null : (override.outTime || null);
+    const inTime = isOff ? null : (override.inTime || null);
+    return {
+      cycleDay: turnIndex + 1,
+      out,
+      in: inTime,
+      masterOut,
+      masterIn,
+      isOverridden: true,
+      isOff: isOff || (!out && !inTime),
+      overridePrice: override.price !== null && override.price !== undefined ? Number(override.price) : null,
+      overrideBusType: override.busType || null,
+      note: override.note || null,
+      updatedBy: override.updatedBy || null,
+      updatedAt: override.updatedAt || null,
+    };
+  }
+
+  return {
+    cycleDay: turnIndex + 1,
+    out: masterOut,
+    in: masterIn,
+    masterOut,
+    masterIn,
+    isOverridden: false,
+    isOff: !masterOut && !masterIn,
+    overridePrice: null,
+    overrideBusType: null,
+    note: null,
+    updatedBy: null,
+    updatedAt: null,
+  };
+}
+
+function buildRouteEntryForDirection(
+  tt: any,
+  dateStr: string,
+  direction: 'OUT' | 'IN',
+  departureTime: string,
+  price: number,
+  busType: string
+) {
+  const isOut = direction === 'OUT';
+  const routeId = `route-${tt.busNumber}-${direction}-${dateStr}`;
+  const origin = isOut ? 'Monaragala' : 'Colombo';
+  const destination = isOut ? 'Colombo' : 'Monaragala';
+  const isNormal = busType.toLowerCase().includes('normal') || busType.toLowerCase().includes('leyland');
+
+  const route = {
+    id: routeId,
+    operatorId: tt.operatorId,
+    operatorName: tt.operatorName,
+    operatorRating: 4.8,
+    busNumber: tt.busNumber,
+    busType,
+    origin,
+    destination,
+    departureDate: dateStr,
+    departureTime,
+    arrivalTime: 'N/A',
+    duration: isNormal ? '7h 45m' : '5h 30m',
+    priceStarting: price,
+    hasUpperDeck: 0,
+    amenities: JSON.stringify([isNormal ? 'Normal Service' : 'Super Luxury', 'Live GPS Tracking']),
+    gpsLat: isOut ? 6.8722 : 6.9344,
+    gpsLng: isOut ? 81.3507 : 79.8530,
+    gpsSpeedKmH: 0,
+    gpsCurrentStop: origin,
+    gpsNextStop: '',
+    gpsEtaMinutes: 0,
+  };
+
+  const boardingPoints = [
+    {
+      id: `bp-${routeId}-1`,
+      routeId,
+      type: 'boarding',
+      name: isOut ? 'Monaragala Main Bus Station' : 'Colombo Fort Central Bus Stand',
+      time: departureTime,
+      landmark: '',
+      lat: isOut ? 6.8722 : 6.9344,
+      lng: isOut ? 81.3507 : 79.8530,
+    },
+    {
+      id: `dp-${routeId}-1`,
+      routeId,
+      type: 'drop',
+      name: isOut ? 'Colombo Fort Central Bus Stand' : 'Monaragala Main Bus Station',
+      time: 'N/A',
+      landmark: '',
+      lat: isOut ? 6.9344 : 6.8722,
+      lng: isOut ? 79.8530 : 81.3507,
+    },
+  ];
+
+  return { route, boardingPoints };
+}
+
+export async function generateTripsFromTimetables(
+  p: Pool,
+  options?: { startDate?: string; days?: number; timetableId?: string }
+): Promise<{ generatedCount: number }> {
+  const timetablesRes = options?.timetableId
+    ? await p.query('SELECT * FROM timetables WHERE id = $1', [options.timetableId])
+    : await p.query('SELECT * FROM timetables');
   const timetables = timetablesRes.rows;
+  if (timetables.length === 0) return { generatedCount: 0 };
+
+  const startStr = options?.startDate || getColomboTodayStr();
+  const days = options?.days ?? 60;
+  const startMs = parseUtcDateMs(startStr);
+  const endDateStr = new Date(startMs + (days - 1) * 86400000).toISOString().split('T')[0];
+
+  const [overridesRes, existingRoutesRes] = await Promise.all([
+    p.query('SELECT * FROM timetable_overrides WHERE "date" >= $1 AND "date" <= $2', [startStr, endDateStr]),
+    p.query('SELECT "id" FROM routes WHERE "departureDate" >= $1 AND "departureDate" <= $2', [startStr, endDateStr]),
+  ]);
+
+  const overrideMap = new Map<string, any>();
+  for (const ov of overridesRes.rows) {
+    overrideMap.set(`${ov.timetableId}::${ov.date}`, ov);
+  }
+  const existingRouteIds = new Set<string>(existingRoutesRes.rows.map((r: any) => r.id));
 
   const routes: any[] = [];
   const allSeats: any[] = [];
   const boardingPoints: any[] = [];
-  
-  const simStartDate = new Date('2026-09-01T00:00:00Z');
-  
-  for (let i = 0; i < 90; i++) {
-    const currentDate = new Date(simStartDate.getTime() + i * 24 * 60 * 60 * 1000);
+
+  for (let i = 0; i < days; i++) {
+    const currentDate = new Date(startMs + i * 86400000);
     const dateStr = currentDate.toISOString().split('T')[0];
 
     for (const tt of timetables) {
-      const anchorDate = new Date(tt.anchorDate);
-      const diffTime = currentDate.getTime() - anchorDate.getTime();
-      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-      
-      const pattern = JSON.parse(tt.pattern);
-      const len = pattern.length;
-      if (len === 0) continue;
+      const pattern = typeof tt.pattern === 'string' ? JSON.parse(tt.pattern) : tt.pattern;
+      if (!Array.isArray(pattern) || pattern.length === 0) continue;
 
-      const turnIndex = ((diffDays % len) + len) % len;
-      const turn = pattern[turnIndex];
+      const ov = overrideMap.get(`${tt.id}::${dateStr}`);
+      const turn = computeDayTurn(pattern, tt.anchorDate, dateStr, ov);
+      const effectivePrice = turn.overridePrice ?? Number(tt.price);
+      const effectiveBusType = turn.overrideBusType ?? tt.busType;
 
-      // Add Monaragala -> Colombo
       if (turn.out) {
-        const routeId = `route-${tt.busNumber}-OUT-${dateStr}`;
-        routes.push({
-          id: routeId,
-          operatorId: tt.operatorId,
-          operatorName: tt.operatorName,
-          operatorRating: 4.8,
-          busNumber: tt.busNumber,
-          busType: tt.busType,
-          origin: 'Monaragala',
-          destination: 'Colombo',
-          departureDate: dateStr,
-          departureTime: turn.out,
-          arrivalTime: 'N/A', // We can estimate later if needed
-          duration: '7h 45m',
-          priceStarting: tt.price,
-          hasUpperDeck: 0,
-          amenities: JSON.stringify(['Normal Service', 'Live GPS Tracking']),
-          gpsLat: 6.8722, gpsLng: 81.3507, gpsSpeedKmH: 0, gpsCurrentStop: 'Monaragala', gpsNextStop: '', gpsEtaMinutes: 0
-        });
-        
-        boardingPoints.push(
-          { id: `bp-${routeId}-1`, routeId, type: 'boarding', name: 'Monaragala Main Bus Station', time: turn.out, landmark: '', lat: 6.8722, lng: 81.3507 },
-          { id: `dp-${routeId}-1`, routeId, type: 'drop', name: 'Colombo Fort Central Bus Stand', time: 'N/A', landmark: '', lat: 6.9344, lng: 79.8530 }
+        const { route, boardingPoints: bps } = buildRouteEntryForDirection(
+          tt, dateStr, 'OUT', turn.out, effectivePrice, effectiveBusType
         );
+        if (!existingRouteIds.has(route.id)) {
+          routes.push(route);
+          boardingPoints.push(...bps);
+        }
       }
 
-      // Add Colombo -> Monaragala
       if (turn.in) {
-        const routeId = `route-${tt.busNumber}-IN-${dateStr}`;
-        routes.push({
-          id: routeId,
-          operatorId: tt.operatorId,
-          operatorName: tt.operatorName,
-          operatorRating: 4.8,
-          busNumber: tt.busNumber,
-          busType: tt.busType,
-          origin: 'Colombo',
-          destination: 'Monaragala',
-          departureDate: dateStr,
-          departureTime: turn.in,
-          arrivalTime: 'N/A',
-          duration: '7h 45m',
-          priceStarting: tt.price,
-          hasUpperDeck: 0,
-          amenities: JSON.stringify(['Normal Service', 'Live GPS Tracking']),
-          gpsLat: 6.9344, gpsLng: 79.8530, gpsSpeedKmH: 0, gpsCurrentStop: 'Colombo', gpsNextStop: '', gpsEtaMinutes: 0
-        });
-        
-        boardingPoints.push(
-          { id: `bp-${routeId}-1`, routeId, type: 'boarding', name: 'Colombo Fort Central Bus Stand', time: turn.in, landmark: '', lat: 6.9344, lng: 79.8530 },
-          { id: `dp-${routeId}-1`, routeId, type: 'drop', name: 'Monaragala Main Bus Station', time: 'N/A', landmark: '', lat: 6.8722, lng: 81.3507 }
+        const { route, boardingPoints: bps } = buildRouteEntryForDirection(
+          tt, dateStr, 'IN', turn.in, effectivePrice, effectiveBusType
         );
+        if (!existingRouteIds.has(route.id)) {
+          routes.push(route);
+          boardingPoints.push(...bps);
+        }
       }
     }
   }
+
+  if (routes.length === 0) return { generatedCount: 0 };
 
   const client = await p.connect();
   try {
@@ -801,9 +927,132 @@ export async function generateTripsFromTimetables(p: Pool): Promise<void> {
     }
 
     await client.query('COMMIT');
+    return { generatedCount: routes.length };
   } catch (err: any) {
     await client.query('ROLLBACK');
     console.error('Seeding error:', err);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function syncRoutesForSingleDate(
+  p: Pool,
+  timetableId: string,
+  dateStr: string
+): Promise<{ bookedProtected: boolean; updatedDirections: string[] }> {
+  const ttRes = await p.query('SELECT * FROM timetables WHERE id = $1', [timetableId]);
+  if (ttRes.rows.length === 0) {
+    return { bookedProtected: false, updatedDirections: [] };
+  }
+  const tt = ttRes.rows[0];
+  const pattern = typeof tt.pattern === 'string' ? JSON.parse(tt.pattern) : tt.pattern;
+  const ovRes = await p.query(
+    'SELECT * FROM timetable_overrides WHERE "timetableId" = $1 AND "date" = $2',
+    [timetableId, dateStr]
+  );
+  const ov = ovRes.rows[0] || null;
+  const turn = computeDayTurn(pattern, tt.anchorDate, dateStr, ov);
+  const effectivePrice = turn.overridePrice ?? Number(tt.price);
+  const effectiveBusType = turn.overrideBusType ?? tt.busType;
+
+  let bookedProtected = false;
+  const updatedDirections: string[] = [];
+
+  const client = await p.connect();
+  try {
+    await client.query('BEGIN');
+
+    for (const dir of ['OUT', 'IN'] as const) {
+      const targetTime = dir === 'OUT' ? turn.out : turn.in;
+      const routeId = `route-${tt.busNumber}-${dir}-${dateStr}`;
+
+      const [existingRouteRes, bookingRes] = await Promise.all([
+        client.query('SELECT "id", "priceStarting", "busType" FROM routes WHERE "id" = $1', [routeId]),
+        client.query('SELECT COUNT(*)::int AS cnt FROM bookings WHERE "routeId" = $1 AND "bookingStatus" != \'cancelled\'', [routeId]),
+      ]);
+      const exists = existingRouteRes.rows.length > 0;
+      const hasBookings = (bookingRes.rows[0]?.cnt || 0) > 0;
+
+      if (!targetTime) {
+        if (exists) {
+          if (hasBookings) {
+            bookedProtected = true;
+          } else {
+            await client.query('DELETE FROM seats WHERE "routeId" = $1', [routeId]);
+            await client.query('DELETE FROM boarding_points WHERE "routeId" = $1', [routeId]);
+            await client.query('DELETE FROM routes WHERE "id" = $1', [routeId]);
+            updatedDirections.push(`${dir}:removed`);
+          }
+        }
+      } else {
+        const { route, boardingPoints: bps } = buildRouteEntryForDirection(
+          tt, dateStr, dir, targetTime, effectivePrice, effectiveBusType
+        );
+        if (exists) {
+          await client.query(
+            `UPDATE routes SET "departureTime" = $1, "priceStarting" = $2, "busType" = $3 WHERE "id" = $4`,
+            [targetTime, effectivePrice, effectiveBusType, routeId]
+          );
+          await client.query(
+            `UPDATE boarding_points SET "time" = $1 WHERE "routeId" = $2 AND "type" = 'boarding'`,
+            [targetTime, routeId]
+          );
+          if (!hasBookings) {
+            await client.query(
+              `UPDATE seats SET "price" = $1 WHERE "routeId" = $2 AND "status" = 'available'`,
+              [effectivePrice, routeId]
+            );
+          }
+          updatedDirections.push(`${dir}:updated`);
+        } else {
+          await client.query(`
+            INSERT INTO routes (
+              "id", "operatorId", "operatorName", "operatorRating", "busNumber", "busType",
+              "origin", "destination", "departureDate", "departureTime", "arrivalTime", "duration", "priceStarting",
+              "hasUpperDeck", "amenities", "gpsLat", "gpsLng", "gpsSpeedKmH", "gpsCurrentStop", "gpsNextStop", "gpsEtaMinutes"
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+          `, [
+            route.id, route.operatorId, route.operatorName, route.operatorRating, route.busNumber, route.busType,
+            route.origin, route.destination, route.departureDate, route.departureTime, route.arrivalTime, route.duration, route.priceStarting,
+            route.hasUpperDeck, route.amenities, route.gpsLat, route.gpsLng, route.gpsSpeedKmH, route.gpsCurrentStop,
+            route.gpsNextStop, route.gpsEtaMinutes,
+          ]);
+
+          const seats = buildSeats(route.id, route.busType, false, route.priceStarting);
+          if (seats.length > 0) {
+            const seatValues: any[] = [];
+            const valueStrings: string[] = [];
+            let paramIdx = 1;
+            for (const s of seats) {
+              valueStrings.push(`($${paramIdx}, $${paramIdx+1}, $${paramIdx+2}, $${paramIdx+3}, $${paramIdx+4}, $${paramIdx+5}, $${paramIdx+6}, $${paramIdx+7}, $${paramIdx+8}, $${paramIdx+9})`);
+              seatValues.push(s.id, s.routeId, s.number, s.deck, s.row, s.col, s.price, s.status, s.isSleeper, s.isFemaleOnly);
+              paramIdx += 10;
+            }
+            await client.query(`
+              INSERT INTO seats (
+                "id", "routeId", "number", "deck", "row", "col", "price", "status", "isSleeper", "isFemaleOnly"
+              ) VALUES ${valueStrings.join(', ')}
+            `, seatValues);
+          }
+
+          for (const bp of bps) {
+            await client.query(`
+              INSERT INTO boarding_points ("id", "routeId", "type", "name", "time", "landmark", "lat", "lng")
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            `, [bp.id, bp.routeId, bp.type, bp.name, bp.time, bp.landmark, bp.lat, bp.lng]);
+          }
+          updatedDirections.push(`${dir}:created`);
+        }
+      }
+    }
+
+    await client.query('COMMIT');
+    return { bookedProtected, updatedDirections };
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
   } finally {
     client.release();
   }

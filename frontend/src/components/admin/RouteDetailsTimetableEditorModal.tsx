@@ -219,12 +219,12 @@ export const RouteDetailsTimetableEditorModal: React.FC<RouteDetailsTimetableEdi
     return true;
   };
 
-  // Time format helper (12-hour or 24-hour)
+  // Time format helper (12-hour or 24-hour, supporting both : and .)
   const isValidTimeFormat = (val: string): boolean => {
     const trimmed = val.trim();
     if (!trimmed) return false;
-    const TwelveHourRegex = /^(0?[1-9]|1[0-2]):[0-5][0-9]\s*(AM|PM)$/i;
-    const TwentyFourHourRegex = /^([0-1]?[0-9]|2[0-3]):[0-5][0-9]$/;
+    const TwelveHourRegex = /^(0?[1-9]|1[0-2])[:.][0-5][0-9]\s*(AM|PM)$/i;
+    const TwentyFourHourRegex = /^([0-1]?[0-9]|2[0-3])[:.][0-5][0-9]$/;
     return TwelveHourRegex.test(trimmed) || TwentyFourHourRegex.test(trimmed);
   };
 
