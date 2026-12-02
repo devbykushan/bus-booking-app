@@ -55,7 +55,7 @@ export const TimetableManager: React.FC = () => {
     busType: 'Normal Service (58 Seats 3*2)',
     price: 1157,
     anchorDate: new Date().toISOString().split('T')[0],
-    pattern: Array(21).fill({ out: null, in: null })
+    pattern: Array.from({ length: 21 }, () => ({ out: null, in: null }))
   });
 
   useEffect(() => {

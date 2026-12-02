@@ -661,6 +661,26 @@ export async function seedData(p: Pool): Promise<void> {
 
   console.log('📅 Ensuring upcoming rolling timetable trips exist...');
   await generateTripsFromTimetables(p);
+  lastEnsuredRollingDate = getColomboTodayStr();
+
+  // Backfill arrival times on any existing generated routes that still have 'N/A'
+  try {
+    const naRoutes = await p.query(
+      'SELECT "id", "departureTime", "busType" FROM routes WHERE "arrivalTime" = $1',
+      ['N/A']
+    );
+    for (const r of naRoutes.rows) {
+      const isNormal = String(r.busType || '').toLowerCase().includes('normal') || String(r.busType || '').toLowerCase().includes('leyland');
+      const durationMinutes = isNormal ? 7 * 60 + 45 : 5 * 60 + 30;
+      const calcArr = computeArrivalTime(r.departureTime, durationMinutes);
+      if (calcArr !== 'N/A') {
+        await p.query('UPDATE routes SET "arrivalTime" = $1 WHERE "id" = $2', [calcArr, r.id]);
+        await p.query('UPDATE boarding_points SET "time" = $1 WHERE "routeId" = $2 AND "type" = $3 AND "time" = $4', [calcArr, r.id, 'drop', 'N/A']);
+      }
+    }
+  } catch (err) {
+    console.warn('[Timetables] Failed arrivalTime backfill:', err);
+  }
 }
 
 export function getColomboTodayStr(): string {
@@ -729,6 +749,23 @@ export function computeDayTurn(
   };
 }
 
+function computeArrivalTime(departureTime: string, durationMinutes: number): string {
+  const match = String(departureTime || '').trim().match(/(\d{1,2})[:.](\d{2})\s*(am|pm)?/i);
+  if (!match) return 'N/A';
+  let hours = parseInt(match[1], 10);
+  const minutes = parseInt(match[2], 10);
+  const meridian = match[3]?.toLowerCase();
+  if (meridian === 'pm' && hours < 12) hours += 12;
+  if (meridian === 'am' && hours === 12) hours = 0;
+
+  const totalMins = (hours * 60 + minutes + durationMinutes) % (24 * 60);
+  const arrHours24 = Math.floor(totalMins / 60);
+  const arrMins = totalMins % 60;
+  const arrMeridian = arrHours24 >= 12 ? 'PM' : 'AM';
+  const arrHours12 = arrHours24 % 12 === 0 ? 12 : arrHours24 % 12;
+  return `${String(arrHours12).padStart(2, '0')}:${String(arrMins).padStart(2, '0')} ${arrMeridian}`;
+}
+
 function buildRouteEntryForDirection(
   tt: any,
   dateStr: string,
@@ -742,6 +779,8 @@ function buildRouteEntryForDirection(
   const origin = isOut ? 'Monaragala' : 'Colombo';
   const destination = isOut ? 'Colombo' : 'Monaragala';
   const isNormal = busType.toLowerCase().includes('normal') || busType.toLowerCase().includes('leyland');
+  const durationMinutes = isNormal ? 7 * 60 + 45 : 5 * 60 + 30;
+  const arrivalTime = computeArrivalTime(departureTime, durationMinutes);
 
   const route = {
     id: routeId,
@@ -754,7 +793,7 @@ function buildRouteEntryForDirection(
     destination,
     departureDate: dateStr,
     departureTime,
-    arrivalTime: 'N/A',
+    arrivalTime,
     duration: isNormal ? '7h 45m' : '5h 30m',
     priceStarting: price,
     hasUpperDeck: 0,
@@ -783,7 +822,7 @@ function buildRouteEntryForDirection(
       routeId,
       type: 'drop',
       name: isOut ? 'Colombo Fort Central Bus Stand' : 'Monaragala Main Bus Station',
-      time: 'N/A',
+      time: arrivalTime,
       landmark: '',
       lat: isOut ? 6.9344 : 6.8722,
       lng: isOut ? 79.8530 : 81.3507,
@@ -791,6 +830,33 @@ function buildRouteEntryForDirection(
   ];
 
   return { route, boardingPoints };
+}
+
+let lastEnsuredRollingDate: string | null = null;
+let rollingSyncPromise: Promise<void> | null = null;
+
+/**
+ * Ensures the rolling 60-day timetable window from today (Asia/Colombo) is always populated,
+ * even if the backend process remains up across midnight without restarting.
+ */
+export async function ensureRollingTrips(p: Pool): Promise<void> {
+  const todayStr = getColomboTodayStr();
+  if (lastEnsuredRollingDate === todayStr) return;
+
+  if (!rollingSyncPromise) {
+    rollingSyncPromise = (async () => {
+      try {
+        await generateTripsFromTimetables(p, { startDate: todayStr, days: 60 });
+        lastEnsuredRollingDate = todayStr;
+      } catch (err) {
+        console.warn('[Timetables] Failed rolling trip auto-sync:', err);
+      } finally {
+        rollingSyncPromise = null;
+      }
+    })();
+  }
+
+  return rollingSyncPromise;
 }
 
 export async function generateTripsFromTimetables(
@@ -992,12 +1058,16 @@ export async function syncRoutesForSingleDate(
         );
         if (exists) {
           await client.query(
-            `UPDATE routes SET "departureTime" = $1, "priceStarting" = $2, "busType" = $3 WHERE "id" = $4`,
-            [targetTime, effectivePrice, effectiveBusType, routeId]
+            `UPDATE routes SET "departureTime" = $1, "arrivalTime" = $2, "priceStarting" = $3, "busType" = $4 WHERE "id" = $5`,
+            [targetTime, route.arrivalTime, effectivePrice, effectiveBusType, routeId]
           );
           await client.query(
             `UPDATE boarding_points SET "time" = $1 WHERE "routeId" = $2 AND "type" = 'boarding'`,
             [targetTime, routeId]
+          );
+          await client.query(
+            `UPDATE boarding_points SET "time" = $1 WHERE "routeId" = $2 AND "type" = 'drop'`,
+            [route.arrivalTime, routeId]
           );
           if (!hasBookings) {
             await client.query(

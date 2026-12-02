@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { getPool } from '../db/database';
+import { getPool, ensureRollingTrips } from '../db/database';
 import { seatLocks } from '../locks/seatLocks';
 
 export const routesRouter = Router();
@@ -10,6 +10,7 @@ routesRouter.get('/', async (req: Request, res: Response) => {
   const dateFilter = req.query.date as string;
 
   try {
+    await ensureRollingTrips(pool);
     let query = 'SELECT * FROM routes';
     let params: any[] = [];
     if (dateFilter) {
